@@ -8,6 +8,30 @@ import { ChannelType } from 'discord.js';
 import { nextRecurringRun, parsePollAnswers, parseScheduledTime, resolveForumTags } from '../src/manager.js';
 import { openDatabase } from '../src/database.js';
 import { Manager } from '../src/manager.js';
+import { selectedRoles } from '../src/manager.js';
+import { commands } from '../src/commands.js';
+
+test('manager scheduling offers five optional roles and deduplicates selections', () => {
+  const manager = commands.find((command) => command.name === 'manager');
+  for (const name of ['announce', 'poll', 'forum']) {
+    const options = manager.options.find((command) => command.name === name).options;
+    assert.equal(options.filter((option) => option.type === 8 && !option.required).length, 5);
+  }
+  const roles = { role: 'a', 'role-2': 'b', 'role-3': 'a', 'role-4': 'guild' };
+  assert.deepEqual(selectedRoles({ guildId: 'guild', options: { getRole: (name) => roles[name] ? { id: roles[name] } : null } }), ['a', 'b']);
+});
+
+test('persists multiple role mentions and permits only selected pings', async () => {
+  const db = openDatabase(':memory:');
+  let sent;
+  const manager = new Manager({ channels: { fetch: async () => ({ isTextBased: () => true, send: async (value) => { sent = value; return { id: 'message' }; } }) } }, db);
+  const body = '# Exact Markdown\n<@&unselected> @everyone';
+  manager.insertJob({ guildId: 'guild', channelId: 'channel', userId: 'admin', roleIds: ['a', 'b'], runAt: '2020-01-01T00:00:00.000Z', timezone: 'America/Regina', recurrence: null, recurrenceAnchorDay: 1, recurrenceAnchorMonth: 1 }, 'announcement', { body });
+  await manager.tick();
+  assert.equal(sent.content, `<@&a> <@&b>\n${body}`);
+  assert.deepEqual(sent.allowedMentions, { parse: [], roles: ['a', 'b'], users: [] });
+  db.close();
+});
 
 test('parses a friendly date in the configured local timezone', () => {
   const now = DateTime.fromISO('2026-11-05T12:00:00', { zone: 'America/Regina' });

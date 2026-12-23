@@ -67,7 +67,7 @@ For decorated polls, enter one answer per line. Put an emoji before a pipe when 
 <:marvin:123456789> | Marvin decides
 ```
 
-Announcements are stored and posted character-for-character, including line breaks and Discord Markdown. An optional selected role is added as a separate first-line mention. Discord's 2,000-character message limit still applies.
+Announcements are stored and posted character-for-character, including line breaks and Discord Markdown. Announcements, polls, and forum posts support up to five optional role selectors (`role`, `role-2` through `role-5`). Selected roles are deduplicated and mentioned on the first line; only explicitly selected roles can be pinged. Discord's 2,000-character message limit still applies.
 
 Announcements, polls, and forum posts can optionally repeat daily, weekly, monthly, or annually. Recurrence follows the configured managerial timezone and preserves the intended local clock time. Monthly and annual schedules use the last valid day when their anchor date does not exist (for example, January 31 becomes February 28 or 29, then returns to March 31). `/manager list` and `/manager show` identify recurring work; `/manager cancel` ends the entire series. After downtime, Marvin posts a due recurring job once and advances it to the next future occurrence rather than flooding every missed interval.
 

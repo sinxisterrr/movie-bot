@@ -78,9 +78,8 @@ export class Manager {
 
   async openAnnouncement(interaction) {
     const draft = this.baseDraft(interaction);
-    const role = interaction.options.getRole('role');
-    draft.roleId = role?.id ?? null;
-    const maxLength = DISCORD_MESSAGE_LIMIT - (draft.roleId ? `<@&${draft.roleId}>\n`.length : 0);
+    draft.roleIds = selectedRoles(interaction);
+    const maxLength = DISCORD_MESSAGE_LIMIT - rolePrefix(draft.roleIds).length;
     const token = this.storeDraft(draft);
     const body = new TextInputBuilder().setCustomId('body').setLabel('Exact announcement Markdown')
       .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(maxLength)
@@ -91,7 +90,7 @@ export class Manager {
 
   async openPoll(interaction) {
     const draft = this.baseDraft(interaction);
-    draft.roleId = interaction.options.getRole('role')?.id ?? null;
+    draft.roleIds = selectedRoles(interaction);
     draft.duration = interaction.options.getInteger('duration', true);
     draft.multiple = interaction.options.getBoolean('multiple') ?? false;
     const token = this.storeDraft(draft);
@@ -109,7 +108,7 @@ export class Manager {
 
   async openForum(interaction) {
     const draft = this.baseDraft(interaction);
-    draft.roleId = interaction.options.getRole('role')?.id ?? null;
+    draft.roleIds = selectedRoles(interaction);
     draft.attachments = ['attachment-1', 'attachment-2', 'attachment-3', 'attachment-4']
       .map((name) => interaction.options.getAttachment(name))
       .filter(Boolean)
@@ -131,7 +130,7 @@ export class Manager {
     const tags = new TextInputBuilder().setCustomId('tags').setLabel('Existing forum tags — comma separated')
       .setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(300)
       .setPlaceholder('Day One, Event, Featured');
-    const maxLength = DISCORD_MESSAGE_LIMIT - (draft.roleId ? `<@&${draft.roleId}>\n`.length : 0);
+    const maxLength = DISCORD_MESSAGE_LIMIT - rolePrefix(draft.roleIds).length;
     const body = new TextInputBuilder().setCustomId('body').setLabel('Exact opening-post Markdown')
       .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(maxLength)
       .setPlaceholder('# Day One\nPaste the complete forum post exactly as it should appear.');
@@ -180,7 +179,7 @@ export class Manager {
 
   saveAnnouncement(interaction, draft) {
     const body = interaction.fields.getTextInputValue('body');
-    const prefix = draft.roleId ? `<@&${draft.roleId}>\n` : '';
+    const prefix = rolePrefix(draft.roleIds);
     if ((prefix + body).length > DISCORD_MESSAGE_LIMIT) throw new Error('That announcement is too long for one Discord message.');
     const id = this.insertJob(draft, 'announcement', { body });
     return this.confirmJob(interaction, id, draft, 'announcement');
@@ -206,7 +205,7 @@ export class Manager {
     if (channel.flags?.has(ChannelFlags.RequireTag) && !tags.length) {
       throw new Error('That forum requires at least one tag. Add an existing tag name and try again.');
     }
-    const prefix = draft.roleId ? `<@&${draft.roleId}>\n` : '';
+    const prefix = rolePrefix(draft.roleIds);
     if ((prefix + body).length > DISCORD_MESSAGE_LIMIT) throw new Error('That opening post is too long for one Discord message.');
 
     const payload = {
@@ -239,7 +238,7 @@ export class Manager {
       (guild_id, channel_id, creator_id, type, payload_json, role_id, run_at, status, created_at,
        recurrence, recurrence_timezone, recurrence_anchor_day, recurrence_anchor_month)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`).run(
-      draft.guildId, draft.channelId, draft.userId, type, JSON.stringify(payload), draft.roleId,
+      draft.guildId, draft.channelId, draft.userId, type, JSON.stringify({ ...payload, roleIds: draft.roleIds ?? [] }), draft.roleIds?.[0] ?? null,
       draft.runAt, DateTime.utc().toISO(), draft.recurrence, draft.timezone,
       draft.recurrenceAnchorDay, draft.recurrenceAnchorMonth,
     );
@@ -300,7 +299,8 @@ export class Manager {
         { name: 'Destination', value: `<#${job.channel_id}>`, inline: true },
         { name: 'Scheduled', value: `<t:${timestamp}:F>\n<t:${timestamp}:R>`, inline: true },
       );
-    if (job.role_id) embed.addFields({ name: 'Role mention', value: `<@&${job.role_id}>`, inline: true });
+    const roles = jobRoles(job, payload);
+    if (roles.length) embed.addFields({ name: 'Role mentions', value: rolePrefix(roles).trim(), inline: true });
     if (job.recurrence) embed.addFields({ name: 'Repeats', value: capitalize(job.recurrence), inline: true });
     if (payload.title) embed.addFields({ name: 'Title', value: payload.title });
     if (payload.tagNames?.length) embed.addFields({ name: 'Forum tags', value: payload.tagNames.join(', ') });
@@ -372,8 +372,9 @@ export class Manager {
     try {
       const channel = await this.client.channels.fetch(job.channel_id);
       const payload = JSON.parse(job.payload_json);
-      const mention = job.role_id ? `<@&${job.role_id}>` : undefined;
-      const allowedMentions = { parse: [], roles: job.role_id ? [job.role_id] : [], users: [] };
+      const roles = jobRoles(job, payload);
+      const mention = rolePrefix(roles).trim() || undefined;
+      const allowedMentions = { parse: [], roles, users: [] };
       let message;
       if (job.type === 'announcement') {
         if (!channel?.isTextBased()) throw new Error('The destination channel is unavailable or is not text-based.');
@@ -542,6 +543,21 @@ function formatBytes(bytes) {
 
 function truncate(text, length) {
   return text.length > length ? `${text.slice(0, length - 1)}…` : text;
+}
+
+export function selectedRoles(interaction) {
+  return [...new Set(['role', 'role-2', 'role-3', 'role-4', 'role-5']
+    .map((name) => interaction.options.getRole(name)?.id)
+    .filter((id) => id && id !== interaction.guildId))];
+}
+
+function jobRoles(job, payload) {
+  return [...new Set(payload.roleIds ?? (job.role_id ? [job.role_id] : []))]
+    .filter((id) => id !== job.guild_id);
+}
+
+function rolePrefix(roles = []) {
+  return roles.length ? `${roles.map((id) => `<@&${id}>`).join(' ')}\n` : '';
 }
 
 function capitalize(text) {
